@@ -271,14 +271,23 @@ python -m agent_memory conflicts login.rate_limit
 
 ## Shell completion
 
-Tab-complete subcommands and flags in bash and zsh:
+Tab-complete subcommands and flags in bash, zsh and Fish. Run the command for your shell.
 
 ```bash
 agent-memory completion bash > ~/.bash_completion.d/agent-memory
 agent-memory completion zsh > ~/.zsh/completions/_agent-memory
 ```
 
-For zsh, make sure `~/.zsh/completions` is on your `fpath` before `compinit` runs, for example by adding `fpath=(~/.zsh/completions $fpath)` to `~/.zshrc`, then restart the shell. Only bash and zsh are supported; any other shell name prints an error and exits with code 2.
+For zsh, make sure `~/.zsh/completions` is on your `fpath` before `compinit` runs, for example by adding `fpath=(~/.zsh/completions $fpath)` to `~/.zshrc`, then restart the shell.
+
+For Fish, run `agent-memory completion fish | source` for the current session. To load completions automatically in future sessions, save the script in Fish's completions directory.
+
+```fish
+mkdir -p ~/.config/fish/completions
+agent-memory completion fish > ~/.config/fish/completions/agent-memory.fish
+```
+
+An unsupported shell name prints an error and exits with code 2.
 
 ## MCP server
 

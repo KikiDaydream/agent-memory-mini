@@ -2771,19 +2771,69 @@ def test_completion_script_contains_commands_and_flags(tmp_path, shell):
         )
 
 
-@pytest.mark.parametrize("shell", ["fish", "powershell", ""])
+def test_completion_fish_script(tmp_path):
+    result = _run(tmp_path, "completion", "fish")
+    assert result.returncode == 0, result.stderr
+    assert "complete -c agent-memory" in result.stdout
+    for name in _parser_commands():
+        assert f" -a {name} " in result.stdout
+    assert "-s h -l help" in result.stdout
+    assert "-l policy-key" in result.stdout
+    assert "-a session-start" in result.stdout
+    assert "-a 'bash zsh fish'" in result.stdout
+    assert r"session\'s notes" in result.stdout
+
+
+@pytest.mark.parametrize("shell", ["tcsh", "powershell", ""])
 def test_completion_unsupported_shell(tmp_path, shell):
     result = _run(tmp_path, "completion", shell)
     assert result.returncode == 2
-    assert "unsupported shell" in result.stderr
+    assert result.stdout == ""
+    assert f"unsupported shell {shell!r}" in result.stderr
     assert "bash" in result.stderr
     assert "zsh" in result.stderr
+    assert "fish" in result.stderr
 
 
 def test_completion_requires_shell_argument(tmp_path):
     result = _run(tmp_path, "completion")
     assert result.returncode == 2
     assert "shell" in result.stderr
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("fish") is None,
+    reason="fish completion check requires a POSIX shell with fish",
+)
+def test_completion_fish_script_completes(tmp_path):
+    script = tmp_path / "agent-memory.fish"
+    script.write_text(_run(tmp_path, "completion", "fish").stdout, encoding="utf-8")
+    subprocess.run(["fish", "-n", str(script)], check=True)
+
+    def complete(args):
+        result = subprocess.run(
+            [
+                "fish",
+                "--no-config",
+                "-c",
+                'source $argv[1]; and complete -C "$argv[2]"',
+                str(script),
+                f"agent-memory {args}",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return {line.partition("\t")[0] for line in result.stdout.splitlines()}
+
+    assert complete("") == set(_parser_commands())
+    assert "--store" in complete("--")
+    assert complete("completion ") == {"bash", "zsh", "fish"}
+    assert complete("recall --sort ") == {"score", "relevance", "recency"}
+    assert "--stdin" in complete("--store list remember --")
+    assert "--reverse" not in complete("workspace list --")
+    assert "--older-than" in complete("sessions prune --")
+    assert "--session" in complete("config show --")
 
 
 def _bash_complete(script_path, words):
