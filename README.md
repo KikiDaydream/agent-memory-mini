@@ -474,7 +474,9 @@ It uses the same store as the CLI: pass `--store PATH` before `tui`, or set `AGE
 
 **Search.** `search <query>` searches note text only, ignoring case. Tags never make a note match, so use `--tag` to narrow by tag. The query is split into words and matched as substrings, so `log` finds `login`, and a note needs only one query word to appear. Results rank by the number of distinct query words found, then the whole query as a phrase, then total occurrences, then newest stored first.
 
-Use `--days N` for the last N days. As with `recall` and `list`, `--after` and `--before` each take a UTC date (`YYYY-MM-DD`) and include that date. You can combine any of these filters with `--session` and `--tag`. Search ranks the remaining notes and returns the top `--limit` matches (default 10).
+Like `recall` and `list`, `--days N` keeps notes timestamped at or after the current UTC time minus N days. A note exactly N days old qualifies. Future-dated notes also qualify and can take a place in the top `--limit` matches (default 10).
+
+Use `--after` and `--before` to set inclusive UTC dates (`YYYY-MM-DD`). For example, `--before` with today's UTC date excludes later days but still includes times later today. Search applies all date, `--session` and `--tag` filters before ranking and limiting the results.
 
 The default output is indented JSON like `recall`, and `--json` prints the same result on one line. When nothing matches, search prints a clear `No notes found matching ...` message and exits with code 0. With `--json` it prints `[]` instead, so scripts always get JSON. A blank query, an invalid date or a non-positive value for `--days` or `--limit` fails with a clear error and exit code 2.
 

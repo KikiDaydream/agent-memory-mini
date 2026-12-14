@@ -2033,7 +2033,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Only search notes in this session (default: the config file session).",
     )
     p.add_argument("--tag", default=None, help="Only search notes having this tag.")
-    p.add_argument("--days", type=int, help="Only search notes from the last N days.")
+    p.add_argument(
+        "--days",
+        type=int,
+        help="Keep notes timestamped N days ago or later, including future dates.",
+    )
     p.add_argument("--after", default=None, help="Only search notes on or after YYYY-MM-DD.")
     p.add_argument("--before", default=None, help="Only search notes on or before YYYY-MM-DD.")
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")

@@ -1173,8 +1173,52 @@ def test_cli_search_session_tag_and_limit_filters(tmp_path):
     assert len(json.loads(limited.stdout)) == 2
 
 
-def test_cli_search_date_filters_before_ranking_and_limit(tmp_path):
-    now = datetime.now(timezone.utc)
+@pytest.fixture
+def fixed_utc_now(monkeypatch, tmp_path):
+    instant = datetime(2026, 11, 8, 12, tzinfo=timezone.utc)
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz):
+            assert tz == timezone.utc
+            return instant
+
+    monkeypatch.setenv("AGENT_MEMORY_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setattr(main_mod.summary_mod, "datetime", FixedDatetime)
+    monkeypatch.setattr(main_mod.search_mod, "datetime", FixedDatetime)
+    return instant
+
+
+def test_cli_search_days_keeps_cutoff_and_future_matches(tmp_path, fixed_utc_now, capsys):
+    cutoff = fixed_utc_now - timedelta(days=7)
+    rows = [
+        ("early", cutoff - timedelta(microseconds=1), "login bug login bug login bug"),
+        ("future", fixed_utc_now + timedelta(days=1), "login bug login bug"),
+        ("later-today", fixed_utc_now + timedelta(microseconds=1), "login"),
+        ("cutoff", cutoff, "login"),
+        ("now", fixed_utc_now, "login bug"),
+    ]
+    store = tmp_path / "memory.jsonl"
+    notes = [
+        {"id": name, "timestamp": stamp.isoformat(), "text": text} for name, stamp, text in rows
+    ]
+    store.write_text("".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8")
+
+    def ids(*args):
+        assert main_mod.main(["--store", str(store), *args, "--days", "7", "--json"]) == 0
+        return [note["id"] for note in json.loads(capsys.readouterr().out)]
+
+    expected = {"cutoff", "now", "later-today", "future"}
+    assert set(ids("list")) == expected
+    assert set(ids("recall", "login")) == expected
+    assert ids("search", "login bug") == ["future", "now", "cutoff", "later-today"]
+    assert ids("search", "login bug", "--limit", "1") == ["future"]
+    assert ids("search", "login bug", "--before", "2026-11-08") == ["now", "cutoff", "later-today"]
+    assert ids("search", "login bug", "--before", "2026-11-08", "--limit", "1") == ["now"]
+
+
+def test_cli_search_date_filters_before_ranking_and_limit(tmp_path, fixed_utc_now, capsys):
+    now = fixed_utc_now
     rows = [
         ("login bug login bug", 8, "work", "auth"),
         ("login bug fixed", 6, "work", "auth"),
@@ -1197,13 +1241,12 @@ def test_cli_search_date_filters_before_ranking_and_limit(tmp_path):
         "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
     )
 
-    recent = _run(tmp_path, "search", "login", "--days", "7")
-    assert recent.returncode == 0, recent.stderr
-    assert json.loads(recent.stdout) == list(reversed(notes[1:]))
+    search = ["--store", str(tmp_path / "memory.jsonl"), "search"]
+    assert main_mod.main([*search, "login", "--days", "7"]) == 0
+    assert json.loads(capsys.readouterr().out) == list(reversed(notes[1:]))
 
-    result = _run(
-        tmp_path,
-        "search",
+    args = [
+        *search,
         "login bug",
         "--days",
         "7",
@@ -1216,9 +1259,10 @@ def test_cli_search_date_filters_before_ranking_and_limit(tmp_path):
         "--limit",
         "2",
         "--json",
-    )
-    assert result.returncode == 0, result.stderr
-    assert [row["text"] for row in json.loads(result.stdout)] == ["login bug fixed", "bug at login"]
+    ]
+    assert main_mod.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert [row["text"] for row in result] == ["login bug fixed", "bug at login"]
 
 
 @pytest.mark.parametrize("days", ["0", "-1"])
