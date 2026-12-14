@@ -638,6 +638,18 @@ def cmd_search(args) -> int:
     if not args.query.strip():
         print("error: search query must not be empty", file=sys.stderr)
         return 2
+    if args.days is not None and args.days < 1:
+        print("error: --days must be a positive integer", file=sys.stderr)
+        return 2
+    after = before = None
+    if args.after is not None:
+        after = _parse_date(args.after, "--after")
+        if after is None:
+            return 2
+    if args.before is not None:
+        before = _parse_date(args.before, "--before")
+        if before is None:
+            return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     session = _default_session(args)
     if session:
@@ -645,6 +657,9 @@ def cmd_search(args) -> int:
     if args.tag:
         tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
+    if args.days is not None:
+        records = summary_mod.recent_records(records, args.days)
+    records = summary_mod.filter_by_date(records, after, before)
     results = search_mod.search_text(records, args.query, limit=args.limit)
     if not results and not args.json:
         print(f"No notes found matching {args.query!r}.")
@@ -2018,6 +2033,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Only search notes in this session (default: the config file session).",
     )
     p.add_argument("--tag", default=None, help="Only search notes having this tag.")
+    p.add_argument("--days", type=int, help="Only search notes from the last N days.")
+    p.add_argument("--after", default=None, help="Only search notes on or after YYYY-MM-DD.")
+    p.add_argument("--before", default=None, help="Only search notes on or before YYYY-MM-DD.")
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_search)
 

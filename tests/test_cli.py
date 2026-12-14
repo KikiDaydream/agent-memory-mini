@@ -1134,14 +1134,16 @@ def test_cli_search_ranks_best_text_match_first(tmp_path):
 
 
 def test_cli_search_json_prints_single_line(tmp_path):
-    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
-    pretty = _run(tmp_path, "search", "login")
-    compact = _run(tmp_path, "search", "login", "--json")
+    best = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    latest = _run(tmp_path, "remember", "login page")
+    pretty = _run(tmp_path, "search", "login bug")
+    compact = _run(tmp_path, "search", "login bug", "--json")
     assert pretty.returncode == 0, pretty.stderr
     assert compact.returncode == 0, compact.stderr
     assert len(pretty.stdout.splitlines()) > 1
     assert len(compact.stdout.splitlines()) == 1
     assert json.loads(compact.stdout) == json.loads(pretty.stdout)
+    assert json.loads(compact.stdout) == [json.loads(best.stdout), json.loads(latest.stdout)]
 
 
 def test_cli_search_session_tag_and_limit_filters(tmp_path):
@@ -1169,6 +1171,61 @@ def test_cli_search_session_tag_and_limit_filters(tmp_path):
     limited = _run(tmp_path, "search", "login", "--limit", "2")
     assert limited.returncode == 0, limited.stderr
     assert len(json.loads(limited.stdout)) == 2
+
+
+def test_cli_search_date_filters_before_ranking_and_limit(tmp_path):
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("login bug login bug", 8, "work", "auth"),
+        ("login bug fixed", 6, "work", "auth"),
+        ("bug at login", 5, "work", "auth"),
+        ("login bug elsewhere", 4, "home", "auth"),
+        ("login bug docs", 4, "work", "docs"),
+        ("login page", 3, "work", "auth"),
+        ("login bug again", 1, "work", "auth"),
+    ]
+    notes = [
+        {
+            "text": text,
+            "timestamp": (now - timedelta(days=age)).isoformat(),
+            "session": session,
+            "tags": [tag],
+        }
+        for text, age, session, tag in rows
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+
+    recent = _run(tmp_path, "search", "login", "--days", "7")
+    assert recent.returncode == 0, recent.stderr
+    assert json.loads(recent.stdout) == list(reversed(notes[1:]))
+
+    result = _run(
+        tmp_path,
+        "search",
+        "login bug",
+        "--days",
+        "7",
+        "--before",
+        (now - timedelta(days=2)).date().isoformat(),
+        "--session",
+        "work",
+        "--tag",
+        "Auth",
+        "--limit",
+        "2",
+        "--json",
+    )
+    assert result.returncode == 0, result.stderr
+    assert [row["text"] for row in json.loads(result.stdout)] == ["login bug fixed", "bug at login"]
+
+
+@pytest.mark.parametrize("days", ["0", "-1"])
+def test_cli_search_rejects_non_positive_days(tmp_path, days):
+    result = _run(tmp_path, "search", "login", "--days", days)
+    assert result.returncode == 2
+    assert result.stderr.strip() == "error: --days must be a positive integer"
 
 
 def test_cli_search_no_match_is_clear_message_exit_zero(tmp_path):
@@ -1812,6 +1869,7 @@ def test_cli_list_days(tmp_path):
         assert [note["text"] for note in json.loads(result.stdout)] == expected
 
 
+@pytest.mark.parametrize("command", [("list",), ("search", "note", "--json")])
 @pytest.mark.parametrize(
     "args, expected",
     [
@@ -1822,9 +1880,9 @@ def test_cli_list_days(tmp_path):
         (["--after", "2026-12-01", "--before", "2026-11-01"], []),
     ],
 )
-def test_cli_list_date_filters_use_inclusive_utc_days(tmp_path, args, expected):
+def test_cli_list_and_search_date_filters_use_inclusive_utc_days(tmp_path, command, args, expected):
     notes = [
-        {"id": record_id, "text": record_id, "timestamp": timestamp}
+        {"id": record_id, "text": f"note {record_id}", "timestamp": timestamp}
         for record_id, timestamp in [
             ("before", "2026-11-01T00:30:00+01:00"),
             ("lower", "2026-10-31T23:30:00-01:00"),
@@ -1836,15 +1894,16 @@ def test_cli_list_date_filters_use_inclusive_utc_days(tmp_path, args, expected):
         "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
     )
 
-    result = _run(tmp_path, "list", *args)
+    result = _run(tmp_path, *command, *args)
     assert result.returncode == 0, result.stderr
     assert [note["id"] for note in json.loads(result.stdout)] == expected
 
 
+@pytest.mark.parametrize("command", [("list",), ("search", "note")])
 @pytest.mark.parametrize("flag", ["--after", "--before"])
 @pytest.mark.parametrize("value", ["banana", "2026-02-30"])
-def test_cli_list_invalid_date_fails(tmp_path, flag, value):
-    result = _run(tmp_path, "list", flag, value)
+def test_cli_list_and_search_invalid_date_fails(tmp_path, command, flag, value):
+    result = _run(tmp_path, *command, flag, value)
     assert result.returncode == 2
     assert f"{flag} must be a YYYY-MM-DD date" in result.stderr
     assert not (tmp_path / "memory.jsonl").exists()
