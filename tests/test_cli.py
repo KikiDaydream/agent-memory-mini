@@ -2874,19 +2874,103 @@ def test_completion_script_contains_commands_and_flags(tmp_path, shell):
         )
 
 
-@pytest.mark.parametrize("shell", ["fish", "powershell", ""])
+def test_completion_fish_script(tmp_path):
+    result = _run(tmp_path, "completion", "fish")
+    assert result.returncode == 0, result.stderr
+    assert "complete -c agent-memory" in result.stdout
+    for name in _parser_commands():
+        assert f" -a {name} " in result.stdout
+    assert "-s h -l help" in result.stdout
+    assert "-l policy-key" in result.stdout
+    assert "-a session-start" in result.stdout
+    assert "-a 'bash zsh fish'" in result.stdout
+    assert r"session\'s notes" in result.stdout
+
+
+@pytest.mark.parametrize("shell", ["tcsh", "powershell", ""])
 def test_completion_unsupported_shell(tmp_path, shell):
     result = _run(tmp_path, "completion", shell)
     assert result.returncode == 2
-    assert "unsupported shell" in result.stderr
+    assert result.stdout == ""
+    assert f"unsupported shell {shell!r}" in result.stderr
     assert "bash" in result.stderr
     assert "zsh" in result.stderr
+    assert "fish" in result.stderr
 
 
 def test_completion_requires_shell_argument(tmp_path):
     result = _run(tmp_path, "completion")
     assert result.returncode == 2
     assert "shell" in result.stderr
+
+
+@pytest.fixture
+def fish_complete(tmp_path):
+    if sys.platform == "win32" or shutil.which("fish") is None:
+        pytest.skip("fish completion check requires a POSIX shell with fish")
+
+    script = tmp_path / "agent-memory.fish"
+    script.write_text(_run(tmp_path, "completion", "fish").stdout, encoding="utf-8")
+    subprocess.run(["fish", "-n", str(script)], check=True)
+
+    def complete(args):
+        result = subprocess.run(
+            [
+                "fish",
+                "--no-config",
+                "-c",
+                'source $argv[1]; and complete -C "$argv[2]"',
+                str(script),
+                f"agent-memory {args}",
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return {line.partition("\t")[0] for line in result.stdout.splitlines()}
+
+    return complete
+
+
+def test_completion_fish_script_completes(fish_complete):
+    assert fish_complete("") == set(_parser_commands())
+    assert "--store" in fish_complete("--")
+    assert fish_complete("completion ") == {"bash", "zsh", "fish"}
+    assert fish_complete("recall --sort ") == {"score", "relevance", "recency"}
+    assert "--stdin" in fish_complete("--store list remember --")
+    assert "--reverse" not in fish_complete("workspace list --")
+    assert "--older-than" in fish_complete("sessions prune --")
+    assert "--session" in fish_complete("config show --")
+
+
+def test_completion_fish_paths(tmp_path, fish_complete):
+    (tmp_path / "sample.jsonl").touch()
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "my notes").mkdir()
+    (tmp_path / "my notes" / "test file.jsonl").touch()
+
+    for command in ("import", "restore", "config set store", "--store", "export --out"):
+        assert "sample.jsonl" in fish_complete(f"{command} sam")
+        assert "folder/" in fish_complete(f"{command} fol")
+        assert "my notes/test file.jsonl" in fish_complete(rf"{command} my\ notes/te")
+
+    assert "sample.jsonl" in fish_complete("--store other.jsonl import --dry-run sam")
+    assert "folder/" in fish_complete("--store=other.jsonl restore --yes fol")
+    assert "sample.jsonl" in fish_complete("config set store -- sam")
+    assert "--dry-run" in fish_complete("import sample.jsonl --")
+
+    for args in (
+        "import sample.jsonl",
+        "restore --yes sample.jsonl",
+        "config set store sample.jsonl",
+        "config set",
+        "config set session",
+        "--store import",
+        "remember",
+        "remember --session",
+    ):
+        assert "sample.jsonl" not in fish_complete(f"{args} sam")
 
 
 def _bash_complete(script_path, words):
